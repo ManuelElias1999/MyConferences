@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { RECEPTION_DESKS, receptionMap, type Npc } from "../../shared/maps.ts";
+import { EVENT_REHEARSAL_MS } from "../../shared/eventTiming.ts";
 import { planOf } from "../../shared/plans.ts";
 import type { Account, User, VenueCard } from "../../shared/types.ts";
 import AvatarCanvas from "./AvatarCanvas.tsx";
@@ -32,10 +33,15 @@ function when(ms: number, now: number) {
 
 /** Estado de un evento para la tarjeta: abierto, lleno, cuándo abre o si ya terminó. */
 function status(c: VenueCard, now: number) {
-  if (c.schedule && now < c.schedule.start) return { text: `Abre ${when(c.schedule.start, now)}`, tone: "soon", open: false };
-  if (c.schedule && now > c.schedule.end) return { text: "Ya terminó", tone: "closed", open: false };
-  if (c.people >= c.limit) return { text: `Lleno · ${c.people}/${c.limit}`, tone: "full", open: false };
-  return { text: `Abierto · ${c.people}/${c.limit} personas`, tone: "open", open: true };
+  if (c.schedule && now >= c.schedule.end) return { text: "Ya terminó", tone: "closed", open: false };
+  if (c.schedule && now < c.schedule.start) {
+    const rehearsal = c.schedule.start - EVENT_REHEARSAL_MS;
+    if (c.canRehearse && now >= rehearsal) return { text: "Ensayo privado disponible", tone: "open", open: true };
+    const text = c.canRehearse ? `Ensayo ${when(rehearsal, now)}` : `Abre ${when(c.schedule.start, now)}`;
+    return { text, tone: "soon", open: false };
+  }
+  if (c.people >= c.limit && !c.mine) return { text: `Lleno · ${c.people}/${c.limit}`, tone: "full", open: false };
+  return { text: `Abierto · ${c.people}/${c.limit} participantes`, tone: "open", open: true };
 }
 
 const ORDER = { open: 0, soon: 1, full: 2, closed: 3 } as const;
@@ -70,7 +76,35 @@ export default function Reception({
   const [desk, setDesk] = useState<Desk | null>(null);
   const [entry, setEntry] = useState<Entry>({ step: "ask" });
   const [number, setNumber] = useState("");
+  const [now, setNow] = useState(Date.now());
   const [cards, setCards] = useState<VenueCard[] | null>(null);
+
+  useEffect(() => {
+    if (desk !== "entry") return;
+    setNow(Date.now());
+    let active = true;
+    let loading = false;
+    const refresh = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const updated = await accountApi<VenueCard[]>("/venues");
+        if (active) setCards(updated);
+      } catch {
+        if (active) setCards((previous) => previous ?? []);
+      } finally {
+        loading = false;
+      }
+    };
+    void refresh();
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const polling = setInterval(() => void refresh(), 5000);
+    return () => {
+      active = false;
+      clearInterval(clock);
+      clearInterval(polling);
+    };
+  }, [desk]);
 
   const open = (npc: Npc) => {
     const d = npc.desk ?? "entry";
@@ -78,7 +112,6 @@ export default function Reception({
     if (d === "entry") {
       setEntry({ step: "ask" });
       setCards(null);
-      accountApi<VenueCard[]>("/venues").then(setCards, () => setCards([]));
     }
   };
 
@@ -109,7 +142,6 @@ export default function Reception({
 
   const info = desk ? DESKS[desk] : null;
   const plan = planOf(account.plan);
-  const now = Date.now();
   const shown = (cards ?? [])
     .map((c) => ({ c, s: status(c, now) }))
     .filter(({ c, s }) => c.mine || s.tone !== "closed")
@@ -171,7 +203,7 @@ export default function Reception({
                       <ul className="venue-cards">
                         {shown.map(({ c, s }) => (
                           <li key={c.id}>
-                            <button type="button" className={`venue-card tone-${s.tone}`} disabled={!s.open && !c.mine} onClick={() => void ask(c.id)}>
+                            <button type="button" className={`venue-card tone-${s.tone}`} disabled={!s.open} onClick={() => void ask(c.id)}>
                               <span className="venue-number">{c.id}</span>
                               <span className="venue-info">
                                 <strong>{c.name}</strong>

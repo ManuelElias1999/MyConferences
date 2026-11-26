@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ENTERPRISE_PRICES, EXCLUSIVE_THEMES, PLANS, type Plan, type PlanId } from "../../shared/plans.ts";
 import { THEMES } from "../../shared/themes.ts";
-import type { Account } from "../../shared/types.ts";
+import type { Account, ShopConfig, ShopOrder } from "../../shared/types.ts";
 import { accountApi } from "./lib.ts";
 import Modal from "./Modal.tsx";
+import { Payment } from "./Payment.tsx";
 
 const usd = (n: number) => `US$${n.toLocaleString("es-AR", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const limit = (n: number | null, none = "—") => (n === null ? "Sin límite" : n === 0 ? none : String(n));
@@ -23,7 +24,7 @@ const SECTIONS: { title: string; rows: [string, (p: Plan) => string][] }[] = [
     title: "Precio y capacidad",
     rows: [
       ["Precio", (p) => (p.price === null ? `Desde ${usd(ENTERPRISE_PRICES[0]!.price)} por evento` : p.price === 0 ? "Gratis" : `${usd(p.price)}/mes`)],
-      ["Personas a la vez por evento", (p) => (p.id === "enterprise" ? `${ENTERPRISE_PRICES[0]!.people} a ${p.people}` : String(p.people))],
+      ["Participantes a la vez por evento", (p) => (p.id === "enterprise" ? `${ENTERPRISE_PRICES[0]!.people} a ${p.people}` : String(p.people))],
     ],
   },
   {
@@ -65,6 +66,28 @@ const SECTIONS: { title: string; rows: [string, (p: Plan) => string][] }[] = [
 export default function Plans({ account, onChange, onClose }: { account: Account; onChange: (acc: Account) => void; onClose: () => void }) {
   const [busy, setBusy] = useState<PlanId | "cancel" | null>(null);
   const [error, setError] = useState("");
+  const [canPay, setCanPay] = useState(false);
+  const [checkout, setCheckout] = useState<{ order: ShopOrder; plan: Plan; config: ShopConfig } | null>(null);
+
+  useEffect(() => {
+    void accountApi<{ config: ShopConfig }>("/shop").then(({ config }) => {
+      setCanPay(config.network === "testnet" && Boolean(config.receiver));
+    }).catch(() => {});
+  }, []);
+
+  const pay = async (plan: Plan) => {
+    setBusy(plan.id);
+    setError("");
+    try {
+      const { config } = await accountApi<{ config: ShopConfig }>("/shop");
+      const { order } = await accountApi<{ order: ShopOrder }>("/plan/orders", { body: { plan: plan.id } });
+      setCheckout({ order, plan, config });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo preparar el pago");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const request = async (plan: PlanId | null) => {
     setBusy(plan ?? "cancel");
@@ -79,13 +102,22 @@ export default function Plans({ account, onChange, onClose }: { account: Account
     }
   };
 
+  if (checkout) {
+    return (
+      <Modal title="Pagar plan" onClose={onClose}>
+        <Payment item={{ name: checkout.plan.name }} initial={checkout.order} config={checkout.config} walletOnly
+          onPaid={(updated) => { onChange(updated); setCheckout(null); }} onBack={() => setCheckout(null)} />
+      </Modal>
+    );
+  }
+
   const pending = account.planRequest && PLANS.find((p) => p.id === account.planRequest);
 
   return (
     <Modal title="Planes" onClose={onClose}>
       <p className="muted small">
-        Tu plan: <b>{PLANS.find((p) => p.id === account.plan)?.name}</b>. Todavía no se cobra en línea: pides el plan aquí y la administración te contacta para el pago y
-        lo activa.
+        Tu plan: <b>{PLANS.find((p) => p.id === account.plan)?.name}</b>.
+        {account.planExpiresAt && ` Activo hasta el ${new Date(account.planExpiresAt).toLocaleDateString("es")}.`}
       </p>
       {pending && (
         <p className="plan-pending">
@@ -106,7 +138,11 @@ export default function Plans({ account, onChange, onClose }: { account: Account
                   <strong>{p.name}</strong>
                   <span className="plan-price">{p.price === null ? "A cotizar" : p.price === 0 ? "US$0" : `${usd(p.price)}/mes`}</span>
                   <span className="plan-pitch">{p.pitch}</span>
-                  {p.id === account.plan ? (
+                  {canPay && p.price !== null && p.price > 0 && (!account.planExpiresAt || account.plan === p.id) ? (
+                    <button className="btn sm primary" disabled={busy !== null} onClick={() => void pay(p)}>
+                      {busy === p.id ? "Preparando…" : account.planExpiresAt ? "Renovar con USDC" : "Pagar con USDC"}
+                    </button>
+                  ) : p.id === account.plan ? (
                     <span className="badge">Tu plan</span>
                   ) : p.id === "free" ? null : (
                     <button className="btn sm primary" disabled={busy !== null || account.planRequest === p.id} onClick={() => void request(p.id)}>

@@ -5,7 +5,9 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import { StrKey } from "@stellar/stellar-sdk";
 import { Server } from "socket.io";
+import { EVENT_CLOSING_NOTICE_MS, EVENT_REHEARSAL_MS } from "../../shared/eventTiming.ts";
 import { DEFAULT_LOOK } from "../../shared/look.ts";
 import {
   floorOfRoom,
@@ -26,7 +28,7 @@ import {
   type Tile,
   type Zone,
 } from "../../shared/maps.ts";
-import { planOf, planProblem, type PlanUsage } from "../../shared/plans.ts";
+import { isPlan, planOf, planProblem, type PlanUsage } from "../../shared/plans.ts";
 import { EMOTES, isTheme, ROOM_COLORS } from "../../shared/themes.ts";
 import type {
   CallInfo,
@@ -35,6 +37,7 @@ import type {
   ChatMessage,
   ClientToServerEvents,
   CompanyEvent,
+  ShopOrder,
   Question,
   Room,
   Talk,
@@ -211,6 +214,7 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, { 
 interface Connection {
   user: User;
   account: Account | null;
+  closingNoticeEnd?: number;
 }
 const connections = new Map<string, Connection>();
 
@@ -338,21 +342,81 @@ app.post("/api/shop/orders", limited("shop", 30, 15 * 60_000), express.json({ li
   if (!item.price) return res.status(400).json({ error: "Esa prenda es gratis: elígela en Mi personaje" });
   res.json({ order: await shop.create(account.id, item.id, item.price) });
 });
-/** Revisa un pedido; si se acaba de pagar, la prenda pasa al guardarropa y la persona lo ve al instante. */
+app.get("/api/wallet", (req, res) => {
+  const account = accountFrom(req, res);
+  if (!account) return;
+  if (!account.verified) return res.status(403).json({ error: "Confirma primero tu correo" });
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ accountId: account.id, backup: accounts.getWallet(account.id), config: shop.config });
+});
+
+app.post("/api/wallet", express.json({ limit: "2kb" }), async (req, res) => {
+  const account = accountFrom(req, res);
+  if (!account) return;
+  if (!account.verified) return res.status(403).json({ error: "Confirma primero tu correo" });
+  const { accountId, address, salt, iv, ciphertext } = req.body ?? {};
+  if (accountId !== account.id) return res.status(403).json({ error: "La sesión cambió. Vuelve a abrir tu wallet." });
+  const base64 = (value: unknown, length: number) => typeof value === "string" && value.length <= 128 &&
+    Buffer.from(value, "base64").length === length && Buffer.from(value, "base64").toString("base64") === value;
+  if (typeof address !== "string" || !StrKey.isValidEd25519PublicKey(address) ||
+    !base64(salt, 16) || !base64(iv, 12) || !base64(ciphertext, 72)) {
+    return res.status(400).json({ error: "La copia cifrada de la wallet no es válida" });
+  }
+  const backup = await accounts.saveWallet(account.id, { address, salt, iv, ciphertext });
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ backup });
+});
+
+app.post("/api/plan/orders", limited("shop", 30, 15 * 60_000), express.json({ limit: "2kb" }), async (req, res) => {
+  const account = accountFrom(req, res);
+  if (!account) return;
+  if (!account.verified) return res.status(403).json({ error: "Confirma primero tu correo" });
+  if (shop.config.network !== "testnet" || !shop.config.receiver || !accounts.getWallet(account.id)) {
+    return res.status(503).json({ error: "El pago de planes requiere una wallet y cobros configurados en Stellar Testnet" });
+  }
+  const plan = (req.body ?? {}).plan;
+  if (!isPlan(plan)) return res.status(400).json({ error: "Ese plan no existe" });
+  const price = planOf(plan).price;
+  if (price === null || price <= 0) return res.status(400).json({ error: "Ese plan no tiene un precio mensual" });
+  if (account.planExpiresAt && account.plan !== plan) return res.status(409).json({ error: "Puedes cambiar de plan al terminar tu período actual" });
+  res.json({ order: await shop.create(account.id, `plan:${plan}`, price) });
+});
+
+async function fulfillOrder(account: Account, order: ShopOrder) {
+  if (order.status !== "paid") return { order };
+  const plan = order.itemId.startsWith("plan:") ? order.itemId.slice(5) : null;
+  const updated = isPlan(plan)
+    ? await accounts.activatePaidPlan(account.id, plan, order.id)
+    : await accounts.addToWardrobe(account.id, order.itemId);
+  await shop.markDelivered(order.id);
+  pushAccount(updated);
+  return { order, account: updated };
+}
+
 const checkOrder = (simulate: boolean): express.RequestHandler => async (req, res) => {
   const account = accountFrom(req, res);
   if (!account) return;
   const result = await shop.check(account.id, String(req.params.id), simulate);
   if (!result) return res.status(404).json({ error: "Pedido no encontrado" });
-  if (result.paidNow) {
-    const updated = await accounts.addToWardrobe(account.id, result.order.itemId);
-    pushAccount(updated);
-    return res.json({ order: result.order, account: updated });
-  }
-  res.json({ order: result.order });
+  res.json(await fulfillOrder(account, result.order));
 };
 app.get("/api/shop/orders/:id", checkOrder(false));
-app.post("/api/shop/orders/:id/simulate", (req, res, next) => (shop.config.demo ? next() : res.status(403).json({ error: "Solo en modo de prueba" })), checkOrder(true));
+app.post("/api/shop/orders/:id/simulate", (_req, res, next) => (shop.config.demo ? next() : res.status(403).json({ error: "Solo en modo de prueba" })), checkOrder(true));
+app.post("/api/shop/orders/:id/wallet", limited("walletPay", 40, 15 * 60_000), express.json({ limit: "8kb" }), async (req, res) => {
+  const account = accountFrom(req, res);
+  if (!account) return;
+  const backup = account.verified ? accounts.getWallet(account.id) : null;
+  if (!backup) return res.status(403).json({ error: "Crea primero tu wallet" });
+  const xdr = req.body?.xdr ?? "";
+  if (typeof xdr !== "string") return res.status(400).json({ error: "Transacción inválida" });
+  try {
+    const order = await shop.submitWallet(account.id, String(req.params.id), backup.address, xdr);
+    if (!order) return res.status(404).json({ error: "Pedido no encontrado" });
+    res.json(await fulfillOrder(account, order));
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : "No se pudo enviar el pago" });
+  }
+});
 
 // Administración: ver las cuentas y asignarles un plan.
 const adminFrom = (req: express.Request, res: express.Response) => {
@@ -387,10 +451,10 @@ app.get("/api/venues", (req, res) => {
   if (!account) return;
   const cards: VenueCard[] = [];
   for (const state of venues.values()) {
-    const mine = Boolean(roleIn(state, account));
+    const mine = Boolean(roleIn(state, account)) || isListedSpeaker(state, account);
     if (state.venue.private && !mine && !state.whitelist?.has(account.email)) continue;
     const { id, name, tagline, theme } = state.venue;
-    cards.push({ id, name, tagline, theme, private: state.venue.private, people: usersIn(id).length, limit: peopleLimit(state), schedule: state.venue.schedule ?? null, mine });
+    cards.push({ id, name, tagline, theme, private: state.venue.private, people: participantAccounts(state).size, limit: peopleLimit(state), schedule: state.venue.schedule ?? null, mine, canRehearse: state.ownerId === account.id });
   }
   res.json(cards);
 });
@@ -456,7 +520,7 @@ function ownedEvent(req: express.Request, res: express.Response) {
   return { account, entry };
 }
 
-const toCompanyEvent = (e: StoredEvent): CompanyEvent => ({ venue: e.venue, whitelist: e.whitelist, speakerCodes: e.speakerCodes, staff: e.staff ?? [], mentors: e.mentors ?? [] });
+const toCompanyEvent = (e: StoredEvent): CompanyEvent => ({ venue: e.venue, whitelist: e.whitelist, speakerCodes: e.speakerCodes, staff: e.staff ?? [], mentors: e.mentors ?? [], speakerEmails: e.speakerEmails ?? [] });
 
 
 const slug = (text: string) =>
@@ -509,6 +573,11 @@ function readEventInput(body: Record<string, unknown>, previous: StoredEvent | n
       ),
     ].slice(0, max);
   const whitelist = emails(body.whitelist, 5000);
+  const speakerEmails = body.speakerEmails === undefined ? previous?.speakerEmails ?? [] : emails(body.speakerEmails, 500);
+  const participantLimit = body.participantLimit === undefined ? previous?.venue.participantLimit : body.participantLimit;
+  if (participantLimit !== undefined && (typeof participantLimit !== "number" || !Number.isSafeInteger(participantLimit) || participantLimit < 1)) {
+    return { error: "El cupo debe ser un número entero de al menos un participante" };
+  }
   const rooms: Room[] = [];
   const talks: Talk[] = [];
   const codes: Record<string, string> = {};
@@ -553,6 +622,8 @@ function readEventInput(body: Record<string, unknown>, previous: StoredEvent | n
     private: body.private !== false,
     staff: emails(body.staff, 200),
     mentors: emails(body.mentors, 500),
+    speakerEmails,
+    participantLimit,
     capacity: body.theme === "hackathon" ? (HACKATHON_CAPACITIES.includes(Number(body.capacity)) ? Number(body.capacity) : 100) : undefined,
     whitelist,
     rooms,
@@ -569,14 +640,23 @@ function newEventNumber() {
 }
 
 /** Saca a todos los que estén dentro de un evento y los devuelve a recepción. */
-function evictVenue(venueId: string, reason: string) {
+function evictVenue(venueId: string, reason: string, shouldLeave: (conn: Connection) => boolean = () => true) {
   const moved: User[] = [];
   for (const conn of connections.values()) {
     const u = conn.user;
     const sock = io.sockets.sockets.get(u.id);
-    if (u.venueId !== venueId || !sock) continue;
+    if (u.venueId !== venueId || !sock || !shouldLeave(conn)) continue;
     hallVoice.delete(u.id);
     leaveCall(u.id);
+    const roomState = u.roomId ? venues.get(venueId)?.rooms.get(u.roomId) : undefined;
+    if (roomState) {
+      for (const [seat, occupant] of roomState.seats) if (occupant === u.id) roomState.seats.delete(seat);
+      if (roomState.stage.presenterId === u.id) {
+        roomState.stage = { ...roomState.stage, presenterId: null, live: null, mode: roomState.stage.mode === "live" ? "slides" : roomState.stage.mode };
+        sock.to(roomChannel(venueId, u.roomId!)).emit("stage", roomState.stage);
+      }
+    }
+    sock.to(venueChannel(venueId)).emit("userLeft", u.id);
     for (const room of [...sock.rooms]) if (room !== sock.id) sock.leave(room);
     const spot = spawnNear(RECEPTION, RECEPTION.spawn);
     Object.assign(u, { venueId: null, roomId: null, floor: 0, speakerFor: null, role: null, sponsor: null, x: spot.x, y: spot.y });
@@ -589,12 +669,35 @@ function evictVenue(venueId: string, reason: string) {
   for (const u of moved) io.to(u.id).emit("evicted", { user: u, users, reason });
 }
 
+setInterval(() => {
+  const now = Date.now();
+  const expired = new Set<string>();
+  for (const conn of connections.values()) {
+    const id = conn.user.venueId;
+    if (!id) continue;
+    const schedule = venues.get(id)?.venue.schedule;
+    if (!schedule) continue;
+    if (now >= schedule.end) {
+      expired.add(id);
+    } else if (now >= schedule.end - EVENT_CLOSING_NOTICE_MS && conn.closingNoticeEnd !== schedule.end) {
+      conn.closingNoticeEnd = schedule.end;
+      io.to(conn.user.id).emit("venueClosing", { venueId: id, end: schedule.end });
+    }
+  }
+  for (const id of expired) evictVenue(id, "El evento terminó. ¡Gracias por venir!");
+}, 1000).unref();
+
 const json = express.json({ limit: "200kb" });
 
 /** Revisa el evento contra el plan del dueño; responde el motivo si no entra. */
-function fitsPlan(account: Account, input: { theme: Venue["theme"]; rooms: Room[]; private: boolean; staff: string[]; mentors: string[]; schedule: Venue["schedule"] }, previous: StoredEvent | null, res: express.Response) {
+function fitsPlan(account: Account, input: { theme: Venue["theme"]; rooms: Room[]; private: boolean; staff: string[]; mentors: string[]; participantLimit?: number; schedule: Venue["schedule"] }, previous: StoredEvent | null, res: express.Response) {
+  const plan = planOf(account.plan);
+  if (input.participantLimit !== undefined && input.participantLimit > plan.people && input.participantLimit !== previous?.venue.participantLimit) {
+    res.status(403).json({ error: `Tu plan permite hasta ${plan.people} participantes a la vez`, plan: true });
+    return false;
+  }
   const problem = planProblem(
-    planOf(account.plan),
+    plan,
     usageOf(account.id),
     { theme: input.theme, roomThemes: input.rooms.flatMap((r) => (r.theme ? [r.theme] : [])), communities: account.communities, private: input.private, staff: input.staff.length, mentors: input.mentors.length, schedule: input.schedule ?? null, wasPermanent: previous?.venue.schedule === null },
     previous?.venue.id ?? null,
@@ -639,6 +742,7 @@ app.post("/api/company/events", json, async (req, res) => {
     private: input.private,
     theme: input.theme,
     capacity: input.capacity,
+    participantLimit: input.participantLimit,
     schedule: input.schedule,
     organizer: account.company!.name,
     logoUrl: null,
@@ -646,7 +750,7 @@ app.post("/api/company/events", json, async (req, res) => {
     talks: input.talks,
     sponsors: [],
   };
-  const entry: StoredEvent = { ownerId: account.id, venue, whitelist: input.whitelist, speakerCodes: input.codes, createdAt: Date.now(), staff: input.staff, mentors: input.mentors };
+  const entry: StoredEvent = { ownerId: account.id, venue, whitelist: input.whitelist, speakerCodes: input.codes, createdAt: Date.now(), staff: input.staff, mentors: input.mentors, speakerEmails: input.speakerEmails };
   setRoles(venue.id, input.staff, input.mentors);
   await companyEvents.save(entry);
   await logEvent(account.id, venue);
@@ -672,6 +776,7 @@ app.put("/api/company/events/:id", json, async (req, res) => {
     private: input.private,
     theme: input.theme,
     capacity: input.capacity,
+    participantLimit: input.participantLimit,
     schedule: input.schedule,
     rooms: input.rooms,
     talks: input.talks,
@@ -679,11 +784,18 @@ app.put("/api/company/events/:id", json, async (req, res) => {
   entry.whitelist = input.whitelist;
   entry.staff = input.staff;
   entry.mentors = input.mentors;
+  entry.speakerEmails = input.speakerEmails;
   setRoles(entry.venue.id, input.staff, input.mentors);
   entry.speakerCodes = input.codes;
   await companyEvents.save(entry);
   await logEvent(entry.ownerId, entry.venue);
   applyVenue(entry.venue, entry.venue.private ? new Set(input.whitelist) : null, input.codes, entry.ownerId);
+  const schedule = entry.venue.schedule;
+  const now = Date.now();
+  if (schedule && now < schedule.start) {
+    evictVenue(entry.venue.id, "Cambió el horario del evento. Podrás volver a entrar cuando abra.", (conn) =>
+      conn.account?.id !== entry.ownerId || now < schedule.start - EVENT_REHEARSAL_MS);
+  }
   io.to(venueChannel(entry.venue.id)).emit("venueUpdated", entry.venue);
   res.json(toCompanyEvent(entry));
 });
@@ -810,7 +922,23 @@ function sceneMapFor(u: User): SceneMap {
 }
 
 /** Personas a la vez que admite un evento: las del plan de quien lo organiza (los de ejemplo, como Pro). */
-const peopleLimit = (state: VenueState) => planOf(state.ownerId ? (accounts.byIdOrNull(state.ownerId)?.plan ?? "free") : "pro").people;
+function peopleLimit(state: VenueState) {
+  const plan = planOf(state.ownerId ? (accounts.byIdOrNull(state.ownerId)?.plan ?? "free") : "pro");
+  return Math.min(state.venue.participantLimit ?? plan.people, plan.people);
+}
+
+function isListedSpeaker(state: VenueState, account: Account) {
+  return companyEvents.get(state.venue.id)?.speakerEmails?.includes(account.email) ?? false;
+}
+
+function participantAccounts(state: VenueState) {
+  const participants = new Set<string>();
+  for (const { user, account } of connections.values()) {
+    if (user.venueId !== state.venue.id || !account || user.speakerFor || roleIn(state, account) || isListedSpeaker(state, account)) continue;
+    participants.add(account.id);
+  }
+  return participants;
+}
 
 /** «2 días y 3 horas», «45 minutos»: cuánto falta para que abra un evento. */
 function untilText(ms: number) {
@@ -1253,9 +1381,9 @@ io.on("connection", (socket) => {
     const id = clean(number, 10).replace(/\D/g, "");
     const state = venues.get(id);
     if (!state) return ack({ ok: false, error: `No encuentro el evento ${id || number}. ¿Puedes revisar el número?` });
-    // La empresa dueña siempre puede entrar a su evento.
     const roleInfo = roleIn(state, conn.account);
-    if (state.whitelist && !roleInfo) {
+    const exemptFromCapacity = Boolean(roleInfo) || isListedSpeaker(state, conn.account);
+    if (state.whitelist && !exemptFromCapacity) {
       if (!conn.account) {
         return ack({ ok: false, error: `El evento ${id} es privado. Inicia sesión con tu cuenta para que revise la lista de invitados.` });
       }
@@ -1263,17 +1391,23 @@ io.on("connection", (socket) => {
         return ack({ ok: false, error: `Lo siento, ${conn.account.email} no está en la lista de invitados del evento ${id}.` });
       }
     }
-    // Fuera de su horario no se entra; la organización sí, para prepararlo.
     const schedule = state.venue.schedule;
-    if (schedule && !roleInfo) {
+    if (schedule) {
       const now = Date.now();
-      if (now < schedule.start) return ack({ ok: false, error: `El evento ${id} todavía no abrió: abre en ${untilText(schedule.start - now)}.` });
-      if (now > schedule.end) return ack({ ok: false, error: `El evento ${id} ya terminó. ¡Gracias por venir!` });
+      if (now >= schedule.end) return ack({ ok: false, error: `El evento ${id} ya terminó. ¡Gracias por venir!` });
+      const isOwner = state.ownerId === conn.account.id;
+      const opensAt = schedule.start - (isOwner ? EVENT_REHEARSAL_MS : 0);
+      if (now < opensAt) {
+        const message = isOwner ? "El ensayo se habilita" : "El evento todavía no abrió. Podrás entrar";
+        return ack({ ok: false, error: `${message} en ${untilText(opensAt - now)}.` });
+      }
     }
-    // Tope de personas a la vez según el plan del dueño; el equipo del evento entra igual.
-    const limit = peopleLimit(state);
-    if (!roleInfo && usersIn(id).length >= limit) {
-      return ack({ ok: false, error: `El evento ${id} está lleno: ya hay ${limit} personas, que es el máximo. Prueba de nuevo en un rato.` });
+    if (!exemptFromCapacity) {
+      const limit = peopleLimit(state);
+      const participants = participantAccounts(state);
+      if (!participants.has(conn.account.id) && participants.size >= limit) {
+        return ack({ ok: false, error: `El evento ${id} está lleno. Podrás entrar si se libera un lugar.` });
+      }
     }
 
     socket.leave("reception");
@@ -1281,6 +1415,7 @@ io.on("connection", (socket) => {
     const ground = state.floors[0]!;
     const spot = spawnNear(ground, ground.spawn);
     Object.assign(u, { venueId: id, roomId: null, floor: 0, speakerFor: null, role: roleInfo?.role ?? null, sponsor: roleInfo?.sponsor ?? null, x: spot.x, y: spot.y });
+    conn.closingNoticeEnd = undefined;
     socket.join([venueChannel(id), hallChannel(id, 0)]);
     socket.to(venueChannel(id)).emit("userJoined", u);
     ack({ ok: true, data: { venue: state.venue, user: u, users: usersIn(id) } });

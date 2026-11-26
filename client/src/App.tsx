@@ -1,19 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { planOf } from "../../shared/plans.ts";
 import type { Account, RoomSnapshot, User, Venue } from "../../shared/types.ts";
 import Agenda from "./Agenda.tsx";
 import CompanyPanel, { CompanyUpgrade } from "./CompanyPanel.tsx";
 import AdminPanel from "./AdminPanel.tsx";
-import Plans from "./Plans.tsx";
 import Gate from "./Gate.tsx";
 import AvatarCanvas from "./AvatarCanvas.tsx";
-import AvatarEditor from "./AvatarEditor.tsx";
 import { usePrivateCall } from "./call.ts";
 import CallPanel, { UserCard } from "./CallPanel.tsx";
 import Hall from "./Hall.tsx";
 import { loadToken, saveToken, socket } from "./lib.ts";
 import Reception from "./Reception.tsx";
 import RoomView from "./RoomView.tsx";
+
+const Wallet = lazy(() => import("./Wallet.tsx"));
+const Plans = lazy(() => import("./Plans.tsx"));
+const AvatarEditor = lazy(() => import("./AvatarEditor.tsx"));
 
 type Place =
   | { kind: "reception" }
@@ -30,6 +32,8 @@ export default function App() {
   const [connected, setConnected] = useState(socket.connected);
   const [fading, setFading] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [walletOpen, setWalletOpen] = useState(false);
+  const walletPassword = useRef("");
   const [plansOpen, setPlansOpen] = useState(false);
   const [editor, setEditor] = useState<{ welcome: boolean; tab?: "look" | "clothes" } | null>(null);
   const [agendaOpen, setAgendaOpen] = useState(false);
@@ -37,6 +41,8 @@ export default function App() {
   const [upgrading, setUpgrading] = useState(false);
   const [panelNew, setPanelNew] = useState(false);
   const [notice, setNotice] = useState("");
+  const [closing, setClosing] = useState<{ venueId: string; end: number } | null>(null);
+  const evictionVersion = useRef(0);
   const call = usePrivateCall(me?.id ?? null);
   // En el pasillo de un evento se escucha a quien está cerca (salvo que elija no escuchar a nadie). En la recepción y
   // dentro de las salas, no.
@@ -118,7 +124,9 @@ export default function App() {
     (roomId: string, venue: Venue, instant = false) => {
       socket.emit("enterRoom", roomId, (res) => {
         if (!res.ok) return;
+        const version = evictionVersion.current;
         const go = () => {
+          if (version !== evictionVersion.current) return;
           setMe(res.data.user);
           setPlace({ kind: "room", venue, roomId, snapshot: res.data, visit: Date.now() });
         };
@@ -191,6 +199,8 @@ export default function App() {
     };
     // La empresa cerró el evento: todos vuelven a recepción.
     const onEvicted = ({ user, users, reason }: { user: User; users: User[]; reason: string }) => {
+      evictionVersion.current++;
+      setClosing(null);
       speakerCode.current = null;
       setMe(user);
       replaceUsers(users);
@@ -212,6 +222,7 @@ export default function App() {
     socket.on("moved", onMoved);
     socket.on("venueUpdated", onVenue);
     socket.on("evicted", onEvicted);
+    socket.on("venueClosing", setClosing);
     // El socket pudo conectarse antes de registrar los listeners.
     if (socket.connected) onConnect();
     return () => {
@@ -223,6 +234,7 @@ export default function App() {
       socket.off("moved", onMoved);
       socket.off("venueUpdated", onVenue);
       socket.off("evicted", onEvicted);
+      socket.off("venueClosing", setClosing);
       socket.off("accountUpdated", onAccount);
     };
   }, [enterRoom]);
@@ -235,7 +247,10 @@ export default function App() {
         if (!res.ok) return reject(new Error(res.error));
         resolve(res.data.venue.name);
         // Se deja leer la respuesta de la recepcionista antes de cambiar de lugar.
-        setTimeout(() => transition(() => goToHall(res.data.venue, res.data.user, res.data.users)), 1100);
+        const version = evictionVersion.current;
+        setTimeout(() => transition(() => {
+          if (version === evictionVersion.current) goToHall(res.data.venue, res.data.user, res.data.users);
+        }), 1100);
       });
     });
 
@@ -243,7 +258,9 @@ export default function App() {
     socket.emit("leaveRoom", (res) => {
       const p = placeRef.current;
       if (!res.ok || p.kind !== "room") return;
+      const version = evictionVersion.current;
       transition(() => {
+        if (version !== evictionVersion.current) return;
         setMe(res.data.user);
         setPlace({ kind: "hall", venue: p.venue, visit: Date.now() });
       });
@@ -293,6 +310,14 @@ export default function App() {
       setMe(res.data.user);
       setAccount(res.data.account);
       if (!res.data.account?.verified) return;
+      const accountId = res.data.account.id;
+      const password = walletPassword.current;
+      walletPassword.current = "";
+      if (password) {
+        void import("./wallet.ts").then(({ createWallet }) => createWallet(password, accountId)).catch(() => {
+          setNotice("Puedes terminar de crear tu wallet desde el botón Wallet.");
+        });
+      }
       helloRef.current();
       if (justRegistered.current) {
         justRegistered.current = false;
@@ -300,7 +325,8 @@ export default function App() {
       }
     });
   };
-  const onAuthDone = ({ token }: { token: string }, created: boolean) => {
+  const onAuthDone = ({ token }: { token: string }, created: boolean, password = "") => {
+    walletPassword.current = password;
     if (created) justRegistered.current = true;
     signInWith(token);
   };
@@ -321,6 +347,8 @@ export default function App() {
     socket.emit("setAccount", null, (res) => {
       if (!res.ok) return;
       saveToken(null);
+      walletPassword.current = "";
+      setWalletOpen(false);
       setMe(res.data.user);
       setAccount(null);
     });
@@ -381,6 +409,7 @@ export default function App() {
             {me.name}
             {me.speakerFor && me.speakerFor === room?.id && <small className="badge">Ponente</small>}
           </span>
+          {account && <button className="btn ghost sm" onClick={() => setWalletOpen(true)}>Wallet</button>}
           {account && (
             <button className="btn ghost sm" onClick={() => setPlansOpen(true)} title="Ver los planes">
               Plan {planOf(account.plan).name}
@@ -426,6 +455,12 @@ export default function App() {
       </header>
 
       {!connected && <div className="banner">Conexión perdida. Reconectando…</div>}
+
+      {venue && closing?.venueId === venue.id && closing.end === venue.schedule?.end && (
+        <div className="banner" role="status">
+          El evento se cierra en 5 minutos o menos. Al terminar, volverás a recepción.
+        </div>
+      )}
 
       {place.kind === "reception" && (
         <Reception
@@ -528,20 +563,23 @@ export default function App() {
         />
       )}
       {adminOpen && account?.admin && <AdminPanel onClose={() => setAdminOpen(false)} />}
-      {plansOpen && account && <Plans account={account} onChange={setAccount} onClose={() => setPlansOpen(false)} />}
-      {editor && account && (
-        <AvatarEditor
-          account={account}
-          welcome={editor.welcome}
-          onSaved={(acc) => {
-            setAccount(acc);
-            setEditor(null);
-          }}
-          onClose={() => setEditor(null)}
-          onAccount={setAccount}
-          tab={editor.tab}
-        />
-      )}
+      <Suspense fallback={null}>
+        {walletOpen && account && <Wallet onClose={() => setWalletOpen(false)} />}
+        {plansOpen && account && <Plans account={account} onChange={setAccount} onClose={() => setPlansOpen(false)} />}
+        {editor && account && (
+          <AvatarEditor
+            account={account}
+            welcome={editor.welcome}
+            onSaved={(acc) => {
+              setAccount(acc);
+              setEditor(null);
+            }}
+            onClose={() => setEditor(null)}
+            onAccount={setAccount}
+            tab={editor.tab}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

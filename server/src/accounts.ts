@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { DEFAULT_LOOK, onlyOwned, sanitizeLook } from "../../shared/look.ts";
 import { LEGACY_ITEMS, SHOP_ITEMS } from "../../shared/shop.ts";
 import { COMMUNITIES, isPlan, type PlanId, type PlanUsage } from "../../shared/plans.ts";
-import type { Account, AdminAccount, Look } from "../../shared/types.ts";
+import type { Account, AdminAccount, Look, WalletBackup } from "../../shared/types.ts";
 import { sendCode, sendResetCode } from "./mail.ts";
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -37,6 +37,9 @@ interface StoredAccount {
   reset?: { hash: string; expires: number; tries: number; sentAt: number };
   /** Plan asignado por la administración. Sin él: Pro para la administración y Gratis para el resto. */
   plan?: PlanId;
+  subscription?: { plan: PlanId; expires: number };
+  paidPlanOrders?: string[];
+  wallet?: WalletBackup;
   /** Plan que pidió desde la página de planes. */
   planRequest?: PlanId;
   /** Comunidades a las que la sumó la administración (habilitan sus temáticas exclusivas). */
@@ -75,7 +78,7 @@ export function createAccountStore(dataDir: string) {
   // Las escrituras se encadenan para que dos cambios seguidos no se pisen.
   let writing = Promise.resolve();
   const persist = () => {
-    writing = writing.then(async () => {
+    writing = writing.catch(() => {}).then(async () => {
       const tmp = `${file}.tmp`;
       await writeFile(tmp, JSON.stringify(store, null, 2));
       await rename(tmp, file);
@@ -99,7 +102,9 @@ export function createAccountStore(dataDir: string) {
     company: a.company ?? null,
     verified: a.verified !== false,
     admin: isAdmin(a),
-    plan: a.plan ?? (isAdmin(a) ? "pro" : "free"),
+    plan: a.subscription && a.subscription.expires > Date.now()
+      ? a.subscription.plan : a.plan ?? (isAdmin(a) ? "pro" : "free"),
+    planExpiresAt: a.subscription && a.subscription.expires > Date.now() ? a.subscription.expires : undefined,
     planRequest: a.planRequest ?? null,
     // La administración puede usar todas las temáticas.
     communities: isAdmin(a) ? COMMUNITIES.map((c) => c.id) : (a.communities ?? []),
@@ -284,6 +289,7 @@ export function createAccountStore(dataDir: string) {
       if (!isPlan(plan)) throw new AccountError("Ese plan no existe");
       const account = byId(id);
       account.plan = plan;
+      delete account.subscription;
       delete account.planRequest;
       await persist();
       return toAccount(account);
@@ -293,6 +299,31 @@ export function createAccountStore(dataDir: string) {
     async setCommunities(id: string, list: unknown) {
       const account = byId(id);
       account.communities = (Array.isArray(list) ? list : []).filter((c): c is string => COMMUNITIES.some((x) => x.id === c));
+      await persist();
+      return toAccount(account);
+    },
+
+    getWallet(id: string) {
+      return byId(id).wallet ?? null;
+    },
+
+    async saveWallet(id: string, wallet: WalletBackup) {
+      const account = byId(id);
+      account.wallet ??= wallet;
+      await persist();
+      return account.wallet;
+    },
+
+    async activatePaidPlan(id: string, plan: PlanId, orderId: string) {
+      const account = byId(id);
+      const orders = (account.paidPlanOrders ??= []);
+      if (!orders.includes(orderId)) {
+        const previous = account.subscription;
+        const from = previous?.plan === plan ? Math.max(Date.now(), previous.expires) : Date.now();
+        account.subscription = { plan, expires: from + 30 * 24 * 60 * 60_000 };
+        orders.push(orderId);
+        if (account.planRequest === plan) delete account.planRequest;
+      }
       await persist();
       return toAccount(account);
     },

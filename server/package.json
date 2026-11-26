@@ -9,6 +9,7 @@
     "check:maps": "tsx scripts/check-maps.ts"
   },
   "dependencies": {
+    "@stellar/stellar-sdk": "^17.4.0",
     "express": "^5.2.1",
     "nodemailer": "^10.2.1",
     "socket.io": "^4.8.4",

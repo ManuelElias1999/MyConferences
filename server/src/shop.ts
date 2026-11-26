@@ -10,6 +10,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Horizon, Keypair, NotFoundError, StrKey, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import type { ShopConfig, ShopOrder } from "../../shared/types.ts";
 
 const NETWORKS = {
@@ -33,11 +34,14 @@ interface StoredOrder extends ShopOrder {
   /** Pago que lo pagó (para no usar el mismo pago dos veces). */
   txHash?: string;
   lastCheck?: number;
+  submittedXdr?: string;
+  delivered?: boolean;
 }
 
 export function createShop(dataDir: string) {
   const networkName = process.env.STELLAR_NETWORK === "public" ? "public" : "testnet";
   const network = NETWORKS[networkName];
+  const horizon = new Horizon.Server(network.horizon);
   const receiver = process.env.STELLAR_RECEIVER?.trim() || null;
   const issuer = process.env.USDC_ISSUER?.trim() || network.usdcIssuer;
   const demo = !receiver && process.env.NODE_ENV !== "production";
@@ -50,7 +54,7 @@ export function createShop(dataDir: string) {
   const orders: StoredOrder[] = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as StoredOrder[]) : [];
   let writing = Promise.resolve();
   const persist = () => {
-    writing = writing.then(async () => {
+    writing = writing.catch(() => {}).then(async () => {
       await writeFile(`${file}.tmp`, JSON.stringify(orders, null, 2));
       await rename(`${file}.tmp`, file);
     });
@@ -72,7 +76,7 @@ export function createShop(dataDir: string) {
     return `web+stellar:pay?${Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&")}`;
   };
 
-  const view = (o: StoredOrder): ShopOrder => ({ id: o.id, itemId: o.itemId, amount: o.amount, memo: o.memo, status: o.status, createdAt: o.createdAt, expiresAt: o.expiresAt, payUri: receiver ? payUri(o) : null });
+  const view = (o: StoredOrder): ShopOrder => ({ id: o.id, itemId: o.itemId, amount: o.amount, memo: o.memo, status: o.status, createdAt: o.createdAt, expiresAt: o.expiresAt, payUri: receiver ? payUri(o) : null, submitted: Boolean(o.submittedXdr), txHash: o.txHash });
 
   /** Busca en Horizon un pago de USDC a la cuenta de la plataforma con el memo del pedido. */
   async function findPayment(o: StoredOrder) {
@@ -109,12 +113,75 @@ export function createShop(dataDir: string) {
     );
   }
 
+  const inFlight = new Map<string, Promise<void>>();
+
+  async function submit(o: StoredOrder) {
+    if (!o.submittedXdr || o.status !== "pending") return;
+    const tx = new Transaction(o.submittedXdr, network.passphrase);
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    try {
+      await horizon.submitTransaction(tx);
+    } catch {
+      const confirmed = await horizon.transactions().transaction(hash).call().catch(() => null);
+      if (!confirmed?.successful) return;
+    }
+    o.status = "paid";
+    o.txHash = hash;
+    await persist();
+  }
+
   return {
     config,
 
+    async submitWallet(accountId: string, orderId: string, address: string, xdr: string) {
+      const o = orders.find((order) => order.id === orderId && order.accountId === accountId);
+      if (!o) return null;
+      if (config.network !== "testnet" || !receiver) throw new Error("El pago integrado requiere Stellar Testnet configurada");
+      if (o.status !== "pending") return view(o);
+
+      if (!o.submittedXdr) {
+        if (Date.now() >= o.expiresAt) throw new Error("El pedido venció");
+        const tx = TransactionBuilder.fromXDR(xdr, network.passphrase);
+        const op = tx instanceof Transaction && tx.operations.length === 1 ? tx.operations[0] : null;
+        const memo = tx instanceof Transaction ? tx.memo.value : null;
+        const memoText = memo instanceof Uint8Array ? Buffer.from(memo).toString("utf8") : memo;
+        if (!(tx instanceof Transaction) || tx.source !== address || tx.memo.type !== "text" ||
+          memoText !== o.memo || !op || op.type !== "payment" || (op.source && op.source !== address) ||
+          op.destination !== receiver || op.asset.getCode() !== "USDC" || op.asset.getIssuer() !== issuer ||
+          Number(op.amount) !== Number(o.amount) || tx.signatures.length !== 1 ||
+          !Keypair.fromPublicKey(address).verify(tx.hash(), tx.signatures[0]!.signature) ||
+          !tx.timeBounds || Number(tx.timeBounds.maxTime) <= Date.now() / 1000 ||
+          Number(tx.timeBounds.maxTime) > o.expiresAt / 1000 || !StrKey.isValidEd25519PublicKey(address)) {
+          throw new Error("La transacción no corresponde a este pedido");
+        }
+        o.submittedXdr = xdr;
+      }
+
+      let task = inFlight.get(o.id);
+      if (!task) {
+        task = persist().then(() => submit(o)).finally(() => inFlight.delete(o.id));
+        inFlight.set(o.id, task);
+      }
+      await task;
+      return view(o);
+    },
+
+    async markDelivered(orderId: string) {
+      const order = orders.find((candidate) => candidate.id === orderId);
+      if (!order || order.delivered) return;
+      order.delivered = true;
+      try {
+        await persist();
+      } catch (err) {
+        order.delivered = false;
+        throw err;
+      }
+    },
+
     async create(accountId: string, itemId: string, price: number) {
       // Si ya hay un pedido pendiente de esa prenda, se reutiliza (mismo memo).
-      const open = orders.find((o) => o.accountId === accountId && o.itemId === itemId && o.status === "pending" && o.expiresAt > Date.now());
+      const open = orders.find((o) => o.accountId === accountId && o.itemId === itemId &&
+        ((o.status === "pending" && (Boolean(o.submittedXdr) || o.expiresAt > Date.now())) || (o.status === "paid" && !o.delivered)));
       if (open) return view(open);
       const order: StoredOrder = {
         id: randomUUID(),
@@ -138,7 +205,30 @@ export function createShop(dataDir: string) {
       const o = orders.find((x) => x.id === orderId && x.accountId === accountId);
       if (!o) return null;
       if (o.status !== "pending") return { order: view(o), paidNow: false };
-      if (o.expiresAt < Date.now()) {
+      if (o.submittedXdr) {
+        if (inFlight.has(o.id)) return { order: view(o), paidNow: false };
+        const tx = new Transaction(o.submittedXdr, network.passphrase);
+        const hash = Buffer.from(tx.hash()).toString("hex");
+        const latest = await horizon.ledgers().order("desc").limit(1).call().catch(() => null);
+        try {
+          const confirmed = await horizon.transactions().transaction(hash).call();
+          if (confirmed.successful) {
+            o.status = "paid";
+            o.txHash = hash;
+            await persist();
+            return { order: view(o), paidNow: true };
+          }
+        } catch (err) {
+          if (!(err instanceof NotFoundError)) return { order: view(o), paidNow: false };
+        }
+        if (!inFlight.has(o.id) && o.status === "pending" && o.submittedXdr === tx.toXDR() &&
+          latest?.records[0] && Date.parse(latest.records[0].closed_at) > Number(tx.timeBounds?.maxTime) * 1000) {
+          delete o.submittedXdr;
+          await persist();
+        }
+        if (o.submittedXdr) return { order: view(o), paidNow: false };
+      }
+      if (!o.submittedXdr && o.expiresAt < Date.now()) {
         o.status = "expired";
         await persist();
         return { order: view(o), paidNow: false };

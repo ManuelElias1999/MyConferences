@@ -16,6 +16,7 @@ export interface StoredEvent {
   /** Correos del equipo organizador y de los mentores. */
   staff?: string[];
   mentors?: string[];
+  speakerEmails?: string[];
 }
 
 export function createEventStore(dataDir: string) {

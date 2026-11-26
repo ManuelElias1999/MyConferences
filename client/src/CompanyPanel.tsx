@@ -50,9 +50,9 @@ const nextHour = () => Math.ceil(Date.now() / HOUR) * HOUR;
 /** Duraciones que se pueden elegir según el plan: horas para charlas, días para hackathons. */
 function durationOptions(plan: Plan, hackathon: boolean) {
   if (hackathon) return Array.from({ length: plan.hackathonDays }, (_, i) => (i + 1) * 24);
-  return [1, 2, 3, 4, 6, 8, 12, 24, 48, 72].filter((h) => h <= plan.talkHours);
+  return [0.5, 1, 2, 3, 4, 6, 8, 12, 24, 48, 72].filter((h) => h <= plan.talkHours);
 }
-const durationLabel = (h: number) => (h % 24 === 0 ? `${h / 24} ${h === 24 ? "día" : "días"}` : `${h} ${h === 1 ? "hora" : "horas"}`);
+const durationLabel = (h: number) => (h === 0.5 ? "30 minutos" : h % 24 === 0 ? `${h / 24} ${h === 24 ? "día" : "días"}` : `${h} ${h === 1 ? "hora" : "horas"}`);
 
 /** Si el error es por el plan, junto al mensaje aparece el botón para ver los planes. */
 const PlanError = ({ text, onPlans }: { text: string; onPlans: () => void }) => (
@@ -187,16 +187,18 @@ function EventEditor({
   const [tagline, setTagline] = useState(v?.tagline ?? "");
   const [theme, setTheme] = useState<ThemeId>(v?.theme ?? "tech");
   const [capacity, setCapacity] = useState(v?.capacity ?? 100);
+  const [participantLimit, setParticipantLimit] = useState(String(Math.min(v?.participantLimit ?? plan.people, plan.people)));
   const [isPrivate, setPrivate] = useState(v?.private ?? plan.privateEvents);
   // Cuándo: con fecha (inicio y duración) o espacio permanente. Los eventos de antes, sin fecha, se muestran como permanentes.
   const [permanent, setPermanent] = useState(v ? !v.schedule : false);
   const [start, setStart] = useState(v?.schedule?.start ?? nextHour());
-  const [hours, setHours] = useState(v?.schedule ? Math.round((v.schedule.end - v.schedule.start) / HOUR) : 2);
+  const [hours, setHours] = useState(v?.schedule ? (v.schedule.end - v.schedule.start) / HOUR : 2);
   const options = durationOptions(plan, theme === "hackathon");
   const duration = options.includes(hours) ? hours : (options.filter((h) => h <= hours).at(-1) ?? options[0] ?? 1);
   const [whitelist, setWhitelist] = useState((initial?.whitelist ?? []).join("\n"));
   const [staff, setStaff] = useState((initial?.staff ?? []).join("\n"));
   const [mentors, setMentors] = useState((initial?.mentors ?? []).join("\n"));
+  const [speakerEmails, setSpeakerEmails] = useState((initial?.speakerEmails ?? []).join("\n"));
   const draftsFrom = (ev: CompanyEvent): RoomDraft[] =>
     ev.venue.rooms.map((r) => ({
       id: r.id,
@@ -228,6 +230,8 @@ function EventEditor({
       tagline,
       theme,
       capacity: theme === "hackathon" ? capacity : undefined,
+      participantLimit: Number(participantLimit),
+      speakerEmails: speakerEmails.split(/[\s,;]+/).filter(Boolean),
       schedule: permanent ? null : { start, end: start + duration * HOUR },
       private: isPrivate,
       whitelist: whitelist.split(/[\s,;]+/).filter(Boolean),
@@ -355,7 +359,7 @@ function EventEditor({
           <p className="muted small">
             {permanent
               ? "Se entra cuando quieras y no cuenta entre los eventos del mes."
-              : `Antes de que abra y después de que cierre, la recepcionista no deja pasar (tu equipo sí, para prepararlo). ${theme === "hackathon" ? `Con tu plan una hackathon dura hasta ${durationLabel(plan.hackathonDays * 24)}.` : `Con tu plan un evento dura hasta ${durationLabel(plan.talkHours)}.`}`}
+              : `Solo la cuenta organizadora puede entrar 30 minutos antes para ensayar. Los invitados entran a la hora de inicio. A todos se les avisa 5 minutos antes del cierre y al terminar vuelven a recepción. ${theme === "hackathon" ? `Con tu plan una hackathon dura hasta ${durationLabel(plan.hackathonDays * 24)}.` : `Con tu plan un evento dura hasta ${durationLabel(plan.talkHours)}.`}`}
           </p>
         </fieldset>
 
@@ -363,7 +367,7 @@ function EventEditor({
           <fieldset className="capacity">
             <legend>Participantes del hackathon</legend>
             <p className="muted small">
-              Cada sala de equipos tiene lugar para 100 personas, en mesas de 6, 4 y 2. Según el cupo se habilitan más salas; las demás quedan cerradas. A la vez entran hasta {plan.people} personas, según tu plan.
+              Cada sala de equipos tiene lugar para 100 personas, en mesas de 6, 4 y 2. Según el cupo se habilitan más salas; las demás quedan cerradas. El cupo simultáneo de participantes se configura abajo.
             </p>
             <div className="capacity-options">
               {HACKATHON_CAPACITIES.map((c) => (
@@ -378,6 +382,10 @@ function EventEditor({
 
         <fieldset className="access">
           <legend>Acceso</legend>
+          <label>
+            Cupo de participantes <span className="muted small">(hasta {plan.people} según tu plan)</span>
+            <input type="number" min={1} max={plan.people} step={1} required value={participantLimit} onChange={(e) => setParticipantLimit(e.target.value)} />
+          </label>
           <label className={`check ${plan.privateEvents ? "" : "locked"}`}>
             <input type="radio" name="access" checked={isPrivate} disabled={!plan.privateEvents && !isPrivate} onChange={() => setPrivate(true)} />
             Privado: solo entran los correos de la lista {!plan.privateEvents && <span className="lock-pill">🔒 Desde el plan Inicial</span>}
@@ -397,12 +405,16 @@ function EventEditor({
         <fieldset className="team">
           <legend>Equipo del evento</legend>
           <p className="muted small">
-            Entran aunque el evento sea privado. Los organizadores llevan ⭐ y pueden usar la sala de organizadores; los mentores llevan 🧭 y la gente los
+            Pueden entrar a eventos privados. El equipo, los ponentes registrados y los representantes de patrocinadores no ocupan cupo de participantes. Los organizadores llevan ⭐ y pueden usar la sala de organizadores. Los mentores llevan 🧭 y la gente los
             encuentra en la sala de mentores. Tú ya eres organizador.
           </p>
           <label>
             Organizadores <span className="muted small">(correos{plan.staff !== null && `, hasta ${plan.staff}`})</span>
             <textarea value={staff} onChange={(e) => setStaff(e.target.value)} rows={2} placeholder="equipo@empresa.com" />
+          </label>
+          <label>
+            Ponentes <span className="muted small">(correos, uno por línea o separados por comas)</span>
+            <textarea value={speakerEmails} onChange={(e) => setSpeakerEmails(e.target.value)} rows={2} placeholder="ponente@empresa.com" />
           </label>
           {plan.mentors === 0 ? (
             <p className="locked-box">

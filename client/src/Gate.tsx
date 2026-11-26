@@ -14,7 +14,7 @@ export default function Gate({
   onLogout,
 }: {
   account: Account | null;
-  onAuthDone: (result: { account: Account; token: string }, created: boolean) => void;
+  onAuthDone: (result: { account: Account; token: string }, created: boolean, password?: string) => void;
   onVerified: (account: Account) => void;
   onLogout: () => void;
 }) {
@@ -31,7 +31,7 @@ export default function Gate({
   );
 }
 
-function AuthForm({ onDone }: { onDone: (result: { account: Account; token: string }, created: boolean) => void }) {
+function AuthForm({ onDone }: { onDone: (result: { account: Account; token: string }, created: boolean, password?: string) => void }) {
   const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -46,7 +46,7 @@ function AuthForm({ onDone }: { onDone: (result: { account: Account; token: stri
     setBusy(true);
     setError("");
     try {
-      onDone(await authRequest(mode, registering ? { name, email, password } : { email, password }), registering);
+      onDone(await authRequest(mode, registering ? { name, email, password } : { email, password }), registering, password);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Algo salió mal");
       setBusy(false);

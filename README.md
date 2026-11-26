@@ -15,12 +15,12 @@ La estética es de bloques: personajes cuadrados, muebles cuadrados y una interf
 
 ### Planes
 
-Todas las cuentas empiezan con el plan **Gratis** (la administración, con **Pro**). Arriba, el botón **Plan …** abre la página de planes con la tabla completa; desde ahí se pide otro plan con «Lo quiero» y la administración lo ve marcado en su panel, donde le asigna el plan cuando paga (todavía no hay cobro en línea). Los límites los aplica el servidor (están en `shared/plans.ts`):
+Todas las cuentas empiezan con el plan **Gratis** (la administración, con **Pro**). Arriba, el botón **Plan …** abre la página de planes con la tabla completa; desde ahí se pide otro plan con «Lo quiero» y la administración lo ve marcado en su panel, donde puede asignar el plan de forma manual. Los planes mensuales también se pueden pagar con la wallet integrada cuando está configurado el cobro de Testnet. Los límites los aplica el servidor (están en `shared/plans.ts`):
 
 | | Gratis | Inicial | Comunidad | Pro | Evento Empresarial |
 |---|---|---|---|---|---|
 | Precio | US$0 | US$30/mes | US$75/mes | US$200/mes | Desde US$450 por evento |
-| Personas a la vez por evento | 25 | 50 | 100 | 200 | 200 a 1000 |
+| Participantes a la vez por evento | 30 | 50 | 100 | 200 | 200 a 1000 |
 | Eventos | 1 de prueba | 2 por mes | 4 por mes | Sin límite | Según contrato |
 | Charlas y meetups | Hasta 12 h | Hasta 3 días | Hasta 3 días | Hasta 3 días | Hasta 3 días |
 | Hackathon | — | Hasta 3 días | Hasta 7 días (máx. 2 por mes) | Hasta 7 días | Hasta 7 días |
@@ -34,10 +34,18 @@ Todas las cuentas empiezan con el plan **Gratis** (la administración, con **Pro
 - Las temáticas **Stellar** y **Starmaker (oficinas)** son exclusivas de la comunidad Stellar, sea cual sea el plan: en Administración se marca qué cuentas son de la comunidad («Comunidad Stellar»). La administración las puede usar siempre.
 - En el panel, lo que el plan no incluye se ve en gris, punteado y con un candado que dice desde qué plan está (o «Exclusiva de la comunidad Stellar»).
 - La agenda de cada sala se arma ahí mismo: cada charla con su nombre, quién la da, el día y de qué hora a qué hora. Si termina antes de empezar o queda fuera del horario del evento, se avisa en la misma fila (y el servidor no la acepta).
-- Cada evento tiene **fecha de inicio y duración**, o es un **espacio permanente** (siempre abierto, como las oficinas Starmaker). Antes de que abra y después de que cierre, la recepcionista no deja pasar; el equipo del evento sí, para prepararlo.
+- Cada evento tiene **fecha de inicio y duración**, o es un **espacio permanente** (siempre abierto, como las oficinas Starmaker). En los eventos con horario, solo la cuenta organizadora puede entrar desde 30 minutos antes. Las demás personas entran a la hora de inicio. Cinco minutos antes del cierre aparece un aviso dentro del evento y, al terminar, todos vuelven a recepción.
 - Cada hackathon cuenta como 1 evento del mes; los espacios permanentes no cuentan. Un evento cerrado sigue contando para su mes.
-- Cuando un evento llega a su tope de personas, la recepcionista avisa que está lleno. La organización, los ponentes y los sponsors entran igual. Los eventos de ejemplo usan el tope de Pro.
+- Cada evento puede fijar su cupo de participantes simultáneos dentro del límite del plan. Al llenarse, la recepcionista bloquea nuevos participantes hasta que se libere un lugar. La organización, el equipo, los ponentes registrados por correo y los representantes de patrocinadores no ocupan cupo. Los eventos de ejemplo usan el tope de Pro.
 - Los eventos creados antes de los planes no tienen fecha: siguen siempre abiertos y no cuentan entre los del mes.
+
+### Wallet y pagos en Stellar Testnet
+
+Al confirmar el correo, el navegador genera una wallet y guarda en la cuenta una copia cifrada. Se desbloquea con la contraseña que se usó al crearla, incluso desde otro dispositivo. Restablecer la contraseña de inicio de sesión no cambia la de la wallet.
+
+Para habilitar el cobro, configura `STELLAR_NETWORK=testnet`, `STELLAR_RECEIVER` con la cuenta receptora de Testnet y, si usas un emisor de pruebas propio, `USDC_ISSUER`. La cuenta receptora debe aceptar el USDC de ese emisor. En **Wallet**, habilita el activo con Friendbot y envía USDC de prueba del mismo emisor a la dirección que se muestra. Friendbot aporta XLM de prueba para activar la cuenta y pagar la reserva y las comisiones.
+
+En **Planes**, puedes activar o renovar un plan mensual con el saldo. En la tienda, puedes pagar una prenda con la misma wallet. El navegador firma y el servidor comprueba la transacción antes de habilitar el plan o la prenda. Trabaja con fondos de prueba durante el piloto.
 
 ### Mi personaje: apariencia y ropa
 
@@ -215,6 +223,6 @@ client/src/          Reception, Hall, RoomView, CompanyPanel, AvatarEditor, Auth
 - El audio y el video van directo entre los navegadores (sin servidor de medios), así que hoy funciona bien hasta unas 50 personas por evento. Los topes de 100 y 200 de Comunidad y Pro necesitan un servidor de medios (por ejemplo LiveKit). Compartir pantalla en la tarima con muchas personas mirando exige mucho a la computadora de quien presenta. Para cientos habría que pasar por un servidor de medios (SFU), por ejemplo LiveKit.
 - Sin `TURN_URL` solo se usan servidores STUN públicos: en redes corporativas muy cerradas la voz puede no conectar. Un TURN propio (por ejemplo coturn) lo resuelve.
 - El chat, las preguntas y las diapositivas viven en memoria: se pierden si el servidor se reinicia. Las cuentas sí se guardan.
-- El cobro todavía no está integrado: el plan lo asigna la administración a mano. El siguiente paso es conectar un medio de pago (por ejemplo Stripe o USDC en Stellar) y activar el plan al pagar. Bajar de plan no cierra los eventos que ya existen.
+- La wallet integrada cobra planes de 30 días en Stellar Testnet. Las renovaciones se confirman manualmente. Bajar de plan no cierra los eventos que ya existen.
 - Cada evento tiene el auditorio y entre 8 y 16 salas. En el piso de arriba, los puestos sin sala muestran un cuadro en el muro.
 - La agenda se genera alrededor de la hora en que arranca el servidor, para que siempre haya algo en vivo durante la demo.

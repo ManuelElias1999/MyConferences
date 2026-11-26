@@ -48,7 +48,7 @@ export const PLANS: Plan[] = [
     name: "Gratis",
     price: 0,
     pitch: "Para probar con una charla o un meetup.",
-    people: 25,
+    people: 30,
     eventsPerMonth: null,
     lifetimeEvents: 1,
     talkHours: 12,

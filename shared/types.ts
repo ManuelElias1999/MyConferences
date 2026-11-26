@@ -48,10 +48,18 @@ export interface Account {
   plan: PlanId;
   /** Plan que pidió desde la página de planes, mientras la administración no responde. */
   planRequest: PlanId | null;
+  planExpiresAt?: number;
   /** Comunidades a las que pertenece: le habilitan sus temáticas exclusivas (por ejemplo, Stellar). */
   communities: string[];
   /** Prendas de la tienda que compró. */
   wardrobe: string[];
+}
+
+export interface WalletBackup {
+  address: string;
+  salt: string;
+  iv: string;
+  ciphertext: string;
 }
 
 /** Cómo cobra la tienda de estilos: en USDC sobre Stellar, o en modo de prueba (pago simulado). */
@@ -77,6 +85,8 @@ export interface ShopOrder {
   expiresAt: number;
   /** Enlace SEP-7 para abrir el pago en una wallet (null en modo de prueba). */
   payUri: string | null;
+  submitted?: boolean;
+  txHash?: string;
 }
 
 /** Una cuenta vista desde la administración. */
@@ -139,11 +149,13 @@ export interface VenueCard extends VenueSummary {
   theme: ThemeId;
   private: boolean;
   people: number;
-  /** Tope de personas a la vez (según el plan de quien lo organiza). */
+  /** Tope de participantes simultáneos, sin contar al equipo. */
   limit: number;
   schedule: { start: number; end: number } | null;
   /** Lo organizas tú o eres parte de su equipo. */
   mine: boolean;
+  /** Solo la cuenta dueña puede entrar antes de la apertura. */
+  canRehearse: boolean;
 }
 
 /** Un evento (se elige por su número en recepción): su lugar, salas, agenda y patrocinadores. */
@@ -160,6 +172,8 @@ export interface Venue extends VenueSummary {
   sponsors: Sponsor[];
   /** Hackathon: cuántos participantes espera (100 a 500). Cada 100 se habilita una sala de equipos. */
   capacity?: number;
+  /** Cupo configurado para participantes simultáneos. */
+  participantLimit?: number;
   /** Cuándo está abierto (timestamps en ms). null o sin definir: siempre abierto (espacio permanente). */
   schedule?: { start: number; end: number } | null;
 }
@@ -175,6 +189,7 @@ export interface CompanyEvent {
   /** Correos del equipo organizador y de los mentores. */
   staff: string[];
   mentors: string[];
+  speakerEmails: string[];
 }
 
 /** Lo que la empresa envía al crear o editar un evento. */
@@ -186,6 +201,8 @@ export interface EventInput {
   whitelist: string[];
   /** Solo en hackathons: participantes esperados (100 a 500). */
   capacity?: number;
+  participantLimit?: number;
+  speakerEmails?: string[];
   /** Cuándo abre y cierra; null para un espacio permanente (siempre abierto). */
   schedule: { start: number; end: number } | null;
   /** Correos del equipo organizador (entran a su sala) y de los mentores. */
@@ -384,6 +401,8 @@ export interface ServerToClientEvents {
   userUpdated: (user: User) => void;
   /** La empresa editó su evento: llega con salas y patrocinadores actualizados. */
   venueUpdated: (venue: Venue) => void;
+  /** El evento está en sus últimos cinco minutos. */
+  venueClosing: (data: { venueId: string; end: number }) => void;
   /** El evento se cerró: quien estaba dentro vuelve a recepción. */
   evicted: (data: { user: User; users: User[]; reason: string }) => void;
   emote: (data: { userId: string; emoji: string }) => void;
