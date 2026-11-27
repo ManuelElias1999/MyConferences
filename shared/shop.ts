@@ -1,7 +1,7 @@
 // Ropero del personaje: prendas por parte del cuerpo que se combinan entre sí.
 // Las básicas son gratis y se eligen de cualquier color; las especiales se compran una vez con USDC (en Stellar).
 
-export type ShopSlot = "top" | "bottom" | "feet" | "hat" | "glasses" | "back";
+export type ShopSlot = "top" | "bottom" | "feet" | "hat" | "glasses" | "back" | "body";
 
 export interface ShopItem {
   id: string;
@@ -14,7 +14,7 @@ export interface ShopItem {
   colorable: boolean;
 }
 
-export const SHOP_SLOTS: { id: ShopSlot; label: string; optional: boolean }[] = [
+export const SHOP_SLOTS: { id: Exclude<ShopSlot, "body">; label: string; optional: boolean }[] = [
   { id: "top", label: "Arriba", optional: false },
   { id: "bottom", label: "Abajo", optional: false },
   { id: "feet", label: "Zapatos", optional: false },
@@ -26,7 +26,14 @@ export const SHOP_SLOTS: { id: ShopSlot; label: string; optional: boolean }[] = 
 const free = (id: string, slot: ShopSlot, name: string, description: string): ShopItem => ({ id, slot, name, description, price: 0, colorable: true });
 const paid = (id: string, slot: ShopSlot, name: string, description: string, price: number, colorable = false): ShopItem => ({ id, slot, name, description, price, colorable });
 
+export const DEFAULT_BODY = "regular";
+
 export const SHOP_ITEMS: ShopItem[] = [
+  { id: DEFAULT_BODY, slot: "body", name: "Clásica", description: "Hombros y torso de ancho medio.", price: 0, colorable: false },
+  { id: "slim", slot: "body", name: "Delgada", description: "Torso y hombros más estrechos.", price: 0, colorable: false },
+  { id: "broad", slot: "body", name: "Ancha", description: "Torso más ancho y brazos de grosor medio.", price: 0, colorable: false },
+  paid("muscular", "body", "Musculosa", "Hombros anchos, pecho marcado y brazos más gruesos.", 1),
+
   free("polera", "top", "Polera", "Manga corta y cuello en V."),
   free("camisa", "top", "Camisa", "Manga larga, cuello y botones."),
   free("buzo", "top", "Buzo", "Con capucha y bolsillo."),
@@ -36,6 +43,9 @@ export const SHOP_ITEMS: ShopItem[] = [
   paid("superheroe", "top", "Traje de superhéroe", "Rojo, con emblema y cinturón dorado.", 3),
   paid("armadura", "top", "Armadura", "Placas de acero y hombreras.", 4),
   paid("hacker", "top", "Buzo hacker", "Oscuro, con detalles de neón.", 2),
+
+  paid("pilot-jacket", "top", "Chaqueta de piloto", "Chaqueta azul con insignia y ribetes dorados.", 1.5),
+  paid("festival-jacket", "top", "Chaqueta de festival", "Con bloques fucsia, turquesa y violeta.", 1.5),
 
   free("pantalon", "bottom", "Pantalón", "Largo, de corte recto."),
   free("shorts", "bottom", "Shorts", "Hasta la rodilla."),

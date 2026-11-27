@@ -3,18 +3,28 @@
 import type { PlanId } from "./plans.ts";
 import type { ThemeId } from "./themes.ts";
 
-export type HairStyle = "short" | "long" | "spiky" | "bun" | "cap" | "bald";
+export type HairStyle = "short" | "long" | "spiky" | "bun" | "cap" | "bald" | "curly" | "fade" | "ponytail" | "braids" | "bob";
+export type EyeShape = "classic" | "round" | "almond" | "narrow";
+export type NoseShape = "classic" | "small" | "wide" | "pointed";
+export type MouthShape = "classic" | "smile" | "neutral" | "full";
+export type Brows = "classic" | "soft" | "thick" | "angled";
 export type Beard = "none" | "stubble" | "mustache" | "full";
 
 /**
- * Apariencia del personaje y la ropa que lleva. Los colores salen de las paletas de shared/look.ts y las prendas de
- * shared/shop.ts; las partes sin prenda elegida usan la básica (polera, pantalón, zapatillas).
+ * Apariencia del personaje y la ropa que lleva. Los colores son hexadecimales y las prendas salen de shared/shop.ts; las partes sin prenda elegida usan la básica (polera, pantalón, zapatillas).
  */
 export interface Look {
   skin: string;
   hair: HairStyle;
   hairColor: string;
   beard?: Beard;
+  body?: string;
+  eyes?: EyeShape;
+  eyeColor?: string;
+  nose?: NoseShape;
+  mouth?: MouthShape;
+  brows?: Brows;
+  freckles?: boolean;
   /** Prenda de arriba y su color. */
   top?: string;
   shirt: string;

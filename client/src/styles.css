@@ -1374,6 +1374,24 @@ kbd {
   outline-offset: 2px;
 }
 
+.editor .custom-color,
+.editor .avatar-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.custom-color input[type="color"] {
+  width: 30px;
+  height: 30px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.avatar-checkbox input[type="checkbox"] {
+  width: auto;
+}
+
 /* ---------- Reacciones, avisos y patrocinadores ---------- */
 
 .emotes {

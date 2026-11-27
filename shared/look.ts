@@ -1,5 +1,5 @@
-import { DEFAULT_ITEMS, itemFor, LEGACY_ITEMS, shopItem, type ShopSlot } from "./shop.ts";
-import type { Beard, HairStyle, Look } from "./types.ts";
+import { DEFAULT_BODY, DEFAULT_ITEMS, itemFor, LEGACY_ITEMS, shopItem, type ShopSlot } from "./shop.ts";
+import type { Beard, Brows, EyeShape, HairStyle, Look, MouthShape, NoseShape } from "./types.ts";
 
 export const SKINS = ["#f6d7c3", "#eec1a0", "#d9a07a", "#b9785a", "#8d5a3f", "#5e3b2a"];
 export const HAIR_STYLES: { id: HairStyle; label: string }[] = [
@@ -9,6 +9,36 @@ export const HAIR_STYLES: { id: HairStyle; label: string }[] = [
   { id: "bun", label: "Moño" },
   { id: "cap", label: "Gorra" },
   { id: "bald", label: "Rapado" },
+  { id: "curly", label: "Rizado" },
+  { id: "fade", label: "Degradado" },
+  { id: "ponytail", label: "Cola alta" },
+  { id: "braids", label: "Trenzas" },
+  { id: "bob", label: "Corte bob" },
+];
+export const EYE_COLORS = ["#1d1b26", "#663b26", "#a36b36", "#17764f", "#217da4", "#756ba1", "#59646d"];
+export const EYES: { id: EyeShape; label: string }[] = [
+  { id: "classic", label: "Clásicos" },
+  { id: "round", label: "Redondos" },
+  { id: "almond", label: "Almendrados" },
+  { id: "narrow", label: "Estrechos" },
+];
+export const NOSES: { id: NoseShape; label: string }[] = [
+  { id: "classic", label: "Recta" },
+  { id: "small", label: "Pequeña" },
+  { id: "wide", label: "Ancha" },
+  { id: "pointed", label: "Perfil marcado" },
+];
+export const MOUTHS: { id: MouthShape; label: string }[] = [
+  { id: "classic", label: "Clásica" },
+  { id: "smile", label: "Sonrisa" },
+  { id: "neutral", label: "Recta" },
+  { id: "full", label: "Labios gruesos" },
+];
+export const BROWS: { id: Brows; label: string }[] = [
+  { id: "classic", label: "Rectas" },
+  { id: "soft", label: "Finas" },
+  { id: "thick", label: "Gruesas" },
+  { id: "angled", label: "Arqueadas" },
 ];
 export const BEARDS: { id: Beard; label: string }[] = [
   { id: "none", label: "Sin barba" },
@@ -40,13 +70,16 @@ export const RECEPTIONIST_LOOK: Look = {
   shoes: SHOES[0]!,
 };
 
-const pick = (value: unknown, options: readonly string[], fallback: string) =>
-  typeof value === "string" && options.includes(value) ? value : fallback;
+const pick = <T extends string>(value: unknown, options: readonly T[], fallback: T): T =>
+  options.find((option) => option === value) ?? fallback;
+
+const hexColor = (value: unknown, fallback: string) =>
+  typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : fallback;
 
 /** Colores para gorros, mochilas y capas. */
 export const ACCESSORY_COLORS = SHIRTS;
 
-/** Acepta solo valores de las paletas y prendas que existen, para que nadie pueda inyectar colores o prendas. */
+/** Valida los rasgos del catálogo y normaliza los colores hexadecimales. */
 export function sanitizeLook(raw: unknown): Look {
   const l = (raw ?? {}) as Partial<Record<keyof Look | "outfit" | "extra", unknown>>;
   // Personajes guardados cuando un traje era una sola pieza (outfit) y había un accesorio (extra).
@@ -54,29 +87,37 @@ export function sanitizeLook(raw: unknown): Look {
   const extra = l.extra === "lentes" ? "lentes-sol" : l.extra;
   const from = (slot: ShopSlot, value: unknown) => itemFor(slot, value) ?? legacy.map((id) => itemFor(slot, id)).find(Boolean) ?? null;
   return {
-    skin: pick(l.skin, SKINS, DEFAULT_LOOK.skin),
-    hair: pick(l.hair, HAIR_STYLES.map((h) => h.id), DEFAULT_LOOK.hair) as HairStyle,
-    hairColor: pick(l.hairColor, HAIR_COLORS, DEFAULT_LOOK.hairColor),
-    beard: pick(l.beard, BEARDS.map((b) => b.id), "none") as Beard,
+    skin: hexColor(l.skin, DEFAULT_LOOK.skin),
+    hair: pick(l.hair, HAIR_STYLES.map((h) => h.id), DEFAULT_LOOK.hair),
+    hairColor: hexColor(l.hairColor, DEFAULT_LOOK.hairColor),
+    body: itemFor("body", l.body) ?? DEFAULT_BODY,
+    eyes: pick(l.eyes, EYES.map((eye) => eye.id), "classic"),
+    eyeColor: hexColor(l.eyeColor, EYE_COLORS[0]!),
+    nose: pick(l.nose, NOSES.map((nose) => nose.id), "classic"),
+    mouth: pick(l.mouth, MOUTHS.map((mouth) => mouth.id), "classic"),
+    brows: pick(l.brows, BROWS.map((brow) => brow.id), "classic"),
+    freckles: l.freckles === true,
+    beard: pick(l.beard, BEARDS.map((b) => b.id), "none"),
     top: from("top", l.top) ?? DEFAULT_ITEMS.top,
-    shirt: pick(l.shirt, [...SHIRTS, DEFAULT_LOOK.shirt], DEFAULT_LOOK.shirt),
+    shirt: hexColor(l.shirt, DEFAULT_LOOK.shirt),
     bottom: from("bottom", l.bottom) ?? DEFAULT_ITEMS.bottom,
-    pants: pick(l.pants, PANTS, DEFAULT_LOOK.pants),
+    pants: hexColor(l.pants, DEFAULT_LOOK.pants),
     feet: from("feet", l.feet) ?? DEFAULT_ITEMS.feet,
-    shoes: pick(l.shoes, SHOES, DEFAULT_LOOK.shoes),
+    shoes: hexColor(l.shoes, DEFAULT_LOOK.shoes),
     hat: from("hat", l.hat),
-    hatColor: pick(l.hatColor, ACCESSORY_COLORS, ACCESSORY_COLORS[1]!),
+    hatColor: hexColor(l.hatColor, ACCESSORY_COLORS[1]!),
     glasses: itemFor("glasses", l.glasses) ?? itemFor("glasses", extra),
     back: from("back", l.back) ?? itemFor("back", extra),
-    backColor: pick(l.backColor, ACCESSORY_COLORS, ACCESSORY_COLORS[0]!),
+    backColor: hexColor(l.backColor, ACCESSORY_COLORS[0]!),
   };
 }
 
-/** Cambia por la básica (o saca) toda prenda paga que la cuenta no compró. */
+/** Sustituye las opciones pagas que la cuenta no ha comprado. */
 export function onlyOwned(look: Look, wardrobe: readonly string[]): Look {
   const ok = (id: string | null | undefined) => !id || (shopItem(id)?.price ?? 0) === 0 || wardrobe.includes(id);
   return {
     ...look,
+    body: ok(look.body) ? look.body : DEFAULT_BODY,
     top: ok(look.top) ? look.top : DEFAULT_ITEMS.top,
     bottom: ok(look.bottom) ? look.bottom : DEFAULT_ITEMS.bottom,
     feet: ok(look.feet) ? look.feet : DEFAULT_ITEMS.feet,

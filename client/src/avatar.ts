@@ -66,6 +66,33 @@ function hair(look: Look, view: View): { back: B[]; front: B[] } {
       if (view === "back") return { back: [], front: [...top, [-9, -41, 18, 7, UNDER_CAP], detail(-3, -42, 6, 2, shade(c, -0.3))] };
       return { back: [], front: [...top, [-11, -42, 22, 4, d], detail(-11, -39, 22, 1, shade(c, -0.4)), [-10, -38, 2, 4, UNDER_CAP], [8, -38, 2, 4, UNDER_CAP]] };
     }
+    case "fade":
+      return { back: [], front: [...lid, [-9, -43, 18, 4, c], detail(-8, -39, 16, view === "back" ? 8 : 1, shade(look.skin, -0.35)), detail(-6, -42, 7, 1, l)] };
+    case "curly":
+      return {
+        back: [],
+        front: [[-10, -48, 20, view === "back" ? 17 : 10, c], [-7, -52, 14, 6, c], [-11, -44, 4, 9, d], [7, -44, 4, 9, d],
+          detail(-7, -50, 4, 3, l), detail(-9, -45, 3, 3, l), detail(-3, -46, 3, 4, d), detail(2, -50, 4, 4, d), detail(5, -44, 3, 3, l)],
+      };
+    case "ponytail":
+      return {
+        back: [[4, -47, 7, 6, d], [7, -43, 6, 12, c], [9, -36, 4, 8, d]],
+        front: [...lid, [-9, -42, 18, view === "back" ? 11 : 4, c], detail(-8, -41, 9, 1, l), detail(8, -46, 2, 3, "#ec4899"),
+          ...(view === "back" ? [detail(8, -41, 4, 9, l)] : [])],
+      };
+    case "braids":
+      return {
+        back: [],
+        front: [...lid, [-9, -42, 18, view === "back" ? 12 : 4, c], [-11, -40, 4, 19, d], [7, -40, 4, 19, d],
+          ...[-38, -34, -30, -26].flatMap((y) => [detail(-10, y, 3, 2, l), detail(7, y + 1, 3, 2, c)]),
+          detail(-11, -24, 4, 1, "#d9a441"), detail(7, -24, 4, 1, "#d9a441")],
+      };
+    case "bob":
+      return {
+        back: [],
+        front: [...lid, [-11, -42, 22, view === "back" ? 16 : 5, c], [-11, -40, 4, 14, d], [7, -40, 4, 12, c],
+          detail(-10, -37, 1, 9, l), detail(9, -37, 1, 7, d), detail(-7, -41, 13, 1, l)],
+      };
     case "bald":
       return { back: [], front: [[-9, -48, 18, 6, shade(look.skin, 0.12)], detail(-5, -47, 5, 1, shade(look.skin, 0.3))] };
   }
@@ -94,6 +121,30 @@ function sideHair(look: Look): { back: B[]; front: B[] } {
         back: [],
         front: [[-8, -41, 6, 8, UNDER_CAP], [-9, -49, 18, 8, c], detail(-6, -48, 4, 1, shade(c, 0.4)), [7, -42, 8, 3, d], detail(7, -40, 8, 1, shade(c, -0.4))],
       };
+    case "fade":
+      return { back: [], front: [...lid, [-8, -43, 16, 4, c], detail(-8, -39, 8, 5, shade(look.skin, -0.35)), detail(-6, -42, 8, 1, l)] };
+    case "curly":
+      return {
+        back: [],
+        front: [[-9, -48, 17, 10, c], [-7, -52, 12, 5, c], [-10, -44, 9, 9, d],
+          detail(-7, -50, 4, 3, l), detail(-8, -44, 3, 3, l), detail(-2, -46, 4, 3, d), detail(3, -44, 3, 3, l)],
+      };
+    case "ponytail":
+      return {
+        back: [[-13, -48, 7, 7, d], [-15, -43, 6, 13, c], [-15, -34, 4, 7, d]],
+        front: [...lid, [-9, -42, 10, 9, c], [1, -42, 7, 3, c], detail(-12, -47, 2, 4, "#ec4899"), detail(-14, -42, 2, 9, l)],
+      };
+    case "braids":
+      return {
+        back: [],
+        front: [...lid, [-8, -42, 10, 8, c], [2, -42, 6, 3, c], [-10, -41, 6, 20, d],
+          ...[-39, -35, -31, -27].map((y) => detail(-9, y, 4, 2, l)), detail(-10, -24, 6, 1, "#d9a441")],
+      };
+    case "bob":
+      return {
+        back: [],
+        front: [...lid, [-10, -42, 10, 16, c], [0, -42, 9, 5, c], detail(-9, -39, 2, 12, d), detail(-5, -38, 1, 10, l)],
+      };
     case "bald":
       return { back: [], front: [[-8, -48, 16, 6, shade(look.skin, 0.12)], detail(-4, -47, 5, 1, shade(look.skin, 0.3))] };
   }
@@ -117,6 +168,8 @@ const TOP_STYLE: Record<string, { color?: string; sleeves: Dress["sleeves"] }> =
   dorado: { color: "#d6a92e", sleeves: "long" },
   superheroe: { color: "#d62839", sleeves: "long" },
   armadura: { color: "#a9b3c1", sleeves: "long" },
+  "pilot-jacket": { color: "#234679", sleeves: "long" },
+  "festival-jacket": { color: "#722ab6", sleeves: "long" },
   hacker: { color: "#1f2430", sleeves: "long" },
 };
 const BOTTOM_STYLE: Record<string, { color?: string; legs: Dress["legs"] }> = {
@@ -155,6 +208,45 @@ function dress(look: Look): Dress {
 }
 
 /** Personaje de perfil mirando a la derecha (para la izquierda se refleja). */
+const BODY_DIMENSIONS: Record<string, { torso: number; arm: number }> = {
+  slim: { torso: -2, arm: 0 },
+  broad: { torso: 2, arm: 0 },
+  muscular: { torso: 2, arm: 2 },
+};
+
+function eyeBlocks(look: Look, x: number, width: number, irisOffset: number): B[] {
+  const height = look.eyes === "narrow" ? 2 : look.eyes === "almond" ? 3 : 4;
+  const y = height === 4 ? -37 : -36;
+  const iris = look.eyeColor ?? PUPIL;
+  const white = "#fff";
+  const brow = shade(look.hairColor, -0.1);
+  const out = [
+    detail(x, y, width, height, white),
+    detail(x + irisOffset, y, 2, height, iris),
+    detail(x + irisOffset + 1, y + 1, 1, height - 1, shade(iris, -0.45)),
+    detail(x + irisOffset, y, 1, 1, white),
+  ];
+  if (look.eyes === "round") out.push(detail(x, y, 1, 1, look.skin), detail(x + width - 1, y + 3, 1, 1, look.skin));
+  if (look.eyes === "almond") out.push(detail(x, y, 1, 1, look.skin), detail(x + width - 1, y + 2, 1, 1, look.skin));
+  if (look.brows === "angled") out.push(detail(x, -39, width, 1, brow), detail(x + 1, -40, width - 2, 1, brow));
+  else if (look.brows === "soft") out.push(detail(x + 1, -39, width - 1, 1, shade(brow, 0.2)));
+  else out.push(detail(x, look.brows === "thick" ? -40 : -39, width, look.brows === "thick" ? 2 : 1, brow));
+  return out;
+}
+
+function mouthBlocks(look: Look, x: number, width: number): B[] {
+  const lip = look.mouth === "neutral" ? shade(look.skin, -0.5) : "#a8504a";
+  if (look.mouth === "smile") return [detail(x - 1, -31, 1, 1, lip), detail(x, -30, width, 1, lip), detail(x + width, -31, 1, 1, lip)];
+  if (look.mouth === "full") return [detail(x, -31, width, 2, lip), detail(x + 1, -32, width - 2, 1, "#c66b66"), detail(x + 1, -30, width - 2, 1, "#cf7771")];
+  return [detail(x, -30, width, 1, lip)];
+}
+
+function freckleBlocks(look: Look, profile: boolean): B[] {
+  if (!look.freckles) return [];
+  const color = shade(look.skin, -0.4);
+  return (profile ? [1, 3, 5] : [-7, -5, -3, 2, 4, 6]).map((x, i) => detail(x, -33 + i % 2, 1, 1, color));
+}
+
 function sideBlocks(look: Dress, step: number, sitting: boolean): B[] {
   const skin = look.skin;
   const skinSide = shade(skin, -0.14);
@@ -170,6 +262,11 @@ function sideBlocks(look: Dress, step: number, sitting: boolean): B[] {
   const h = sideHair(look);
   const out: B[] = [];
   const long = look.sleeves === "long";
+  const body = BODY_DIMENSIONS[look.body ?? ""] ?? { torso: 0, arm: 0 };
+  const depth = body.torso / 2;
+  const arm = 4 + body.arm;
+  const noseDepth = look.nose === "small" ? 1 : look.nose === "pointed" ? 4 : look.nose === "wide" ? 3 : 2;
+  const noseHeight = look.nose === "small" ? 2 : look.nose === "wide" ? 5 : 4;
 
   if (!sitting) {
     // Pierna de atrás más oscura; al caminar se cruzan hacia adelante y atrás. Con shorts o falda se ve la piel.
@@ -195,36 +292,33 @@ function sideBlocks(look: Dress, step: number, sitting: boolean): B[] {
     ...h.back,
     // Brazo de atrás.
     ...(long
-      ? [[-2 - swing, -25, 4, 9, shade(shirt, -0.32)] as B, [-2 - swing, -16, 4, 2, skinDeep] as B]
-      : [[-2 - swing, -25, 4, 6, shade(shirt, -0.32)] as B, [-2 - swing, -19, 4, 5, skinDeep] as B]),
+      ? [[-2 - swing, -25, arm, 9, shade(shirt, -0.32)] as B, [-2 - swing, -16, arm, 2, skinDeep] as B]
+      : [[-2 - swing, -25, arm, 6, shade(shirt, -0.32)] as B, [-2 - swing, -19, arm, 5, skinDeep] as B]),
     // Torso de costado, más angosto.
-    [-5, -26, 11, 15, shirt],
-    detail(-5, -26, 11, 2, shirtL),
-    detail(3, -24, 3, 12, shirtD),
-    detail(-5, -13, 11, 1, shirtD),
-    [-5, -12, 11, 2, pantsD],
+    [-5 - depth, -26, 11 + depth * 2, 15, shirt],
+    detail(-5 - depth, -26, 11 + depth * 2, 2, shirtL),
+    detail(3 + depth, -24, 3, 12, shirtD),
+    detail(-5 - depth, -13, 11 + depth * 2, 1, shirtD),
+    [-5 - depth, -12, 11 + depth * 2, 2, pantsD],
     ...(look.legs === "skirt" ? [[-6, -13, 13, 5, pants] as B, detail(-6, -9, 13, 1, pantsD)] : []),
     // Brazo de adelante, balanceándose.
     ...(long
-      ? [[-1 + swing, -25, 4, 9, shirtD] as B, detail(-1 + swing, -25, 4, 1, shirtL), [-1 + swing, -16, 4, 2, skin] as B]
-      : [[-1 + swing, -25, 4, 7, shirtD] as B, detail(-1 + swing, -25, 4, 1, shirtL), [-1 + swing, -18, 4, 4, skin] as B, detail(-1 + swing, -15, 4, 1, skinSide)]),
+      ? [[-1 + swing, -25, arm, 9, shirtD] as B, detail(-1 + swing, -25, arm, 1, shirtL), [-1 + swing, -16, arm, 2, skin] as B]
+      : [[-1 + swing, -25, arm, 7, shirtD] as B, detail(-1 + swing, -25, arm, 1, shirtL), [-1 + swing, -18, arm, 4, skin] as B, detail(-1 + swing, -15, arm, 1, skinSide)]),
     // Cuello y cabeza de perfil, con la nariz hacia adelante.
     [-2, -28, 5, 3, skinSide],
     [-8, -43, 16, 17, skin],
     [-8, -48, 16, 5, shade(skin, 0.12)],
     detail(-8, -43, 3, 17, skinSide),
     detail(-8, -27, 16, 1, skinDeep),
-    [8, -36, 2, 4, skin],
-    detail(8, -33, 2, 1, skinSide),
-    // Oreja, ojo con pupila hacia adelante, ceja, mejilla y boca.
+    [8, -36, noseDepth, noseHeight, skin],
+    detail(8, -37 + noseHeight, noseDepth, 1, skinSide),
     [-3, -37, 3, 5, skinSide],
     detail(-2, -36, 1, 3, skinDeep),
-    detail(2, -39, 4, 1, shade(look.hairColor, -0.1)),
-    detail(3, -37, 3, 4, "#ffffff"),
-    detail(4, -37, 2, 4, PUPIL),
-    detail(4, -37, 1, 1, "#ffffff"),
+    ...eyeBlocks(look, 3, 3, 1),
     detail(4, -32, 2, 1, "rgba(255,110,110,0.45)"),
-    detail(5, -30, 3, 1, "#a8504a"),
+    ...freckleBlocks(look, true),
+    ...mouthBlocks(look, 5, 3),
     ...h.front,
   ];
   out.push(...upper.map(lift));
@@ -266,31 +360,37 @@ function blocks(look: Dress, dir: Dir, step: number, sitting: boolean): B[] {
   }
 
   const swing = sitting ? 0 : step;
+  const body = BODY_DIMENSIONS[look.body ?? ""] ?? { torso: 0, arm: 0 };
+  const torso = 8 + body.torso;
+  const arm = 4 + body.arm;
   const upper: B[] = [...h.back];
   // Mangas cortas con el antebrazo a la vista, o largas hasta la mano.
   if (look.sleeves === "long")
     upper.push(
-      [-12, -25 + swing, 4, 10, shirtD],
-      [-12, -15 + swing, 4, 2, skin],
-      [8, -25 - swing, 4, 10, shirtD],
-      [8, -15 - swing, 4, 2, skinSide],
+      [-torso - arm, -25 + swing, arm, 10, shirtD],
+      [-torso - arm, -15 + swing, arm, 2, skin],
+      [torso, -25 - swing, arm, 10, shirtD],
+      [torso, -15 - swing, arm, 2, skinSide],
     );
   else
     upper.push(
-      [-12, -25 + swing, 4, 6, shirtD],
-      [-12, -19 + swing, 4, 6, skin],
-      detail(-12, -14 + swing, 4, 1, skinSide),
-      [8, -25 - swing, 4, 6, shirtD],
-      [8, -19 - swing, 4, 6, skinSide],
+      [-torso - arm, -25 + swing, arm, 6, shirtD],
+      [-torso - arm, -19 + swing, arm, 6, skin],
+      detail(-torso - arm, -14 + swing, arm, 1, skinSide),
+      [torso, -25 - swing, arm, 6, shirtD],
+      [torso, -19 - swing, arm, 6, skinSide],
     );
   upper.push(
-    [-8, -26, 16, 15, shirt],
-    detail(-8, -26, 16, 2, shirtL),
-    detail(-8, -24, 2, 11, shirtL),
-    detail(5, -24, 3, 11, shirtD),
-    detail(-8, -13, 16, 1, shirtD),
-    [-8, -12, 16, 2, pantsD],
+    [-torso, -26, torso * 2, 15, shirt],
+    detail(-torso, -26, torso * 2, 2, shirtL),
+    detail(-torso, -24, 2, 11, shirtL),
+    detail(torso - 3, -24, 3, 11, shirtD),
+    detail(-torso, -13, torso * 2, 1, shirtD),
+    [-torso, -12, torso * 2, 2, pantsD],
   );
+  if (look.body === "muscular" && view === "front") {
+    upper.push(detail(-8, -21, 7, 2, shirtL), detail(1, -21, 7, 2, shirtL), detail(-8, -19, 7, 1, shirtD), detail(1, -19, 7, 1, shirtD));
+  }
   if (look.legs === "skirt") upper.push([-9, -13, 18, 5, pants], detail(-9, -13, 18, 1, pantsL), detail(-9, -9, 18, 1, pantsD), detail(-3, -12, 1, 3, pantsD), detail(3, -12, 1, 3, pantsD));
   else if (view === "front") upper.push(detail(-1, -12, 3, 2, "#e0b84a"));
   if (view === "back") upper.push(detail(-3, -26, 6, 1, skinSide));
@@ -300,20 +400,16 @@ function blocks(look: Dress, dir: Dir, step: number, sitting: boolean): B[] {
   if (view === "front") upper.push([-11, -37, 2, 5, skinSide], [9, -37, 2, 5, skinSide]);
   upper.push([-9, -43, 18, 17, skin], [-9, -48, 18, 5, skinTop], detail(6, -43, 3, 17, skinSide), detail(-9, -27, 18, 1, skinDeep));
   if (view === "front") {
+    const nose = look.nose === "wide" ? 4 : look.nose === "small" ? 1 : 2;
     upper.push(
-      // Cejas, ojos con blanco y pupila, nariz, mejillas y boca.
-      detail(-7, -39, 4, 1, shade(look.hairColor, -0.1)),
-      detail(3, -39, 4, 1, shade(look.hairColor, -0.1)),
-      detail(-7, -37, 4, 4, "#ffffff"),
-      detail(3, -37, 4, 4, "#ffffff"),
-      detail(-5, -37, 2, 4, PUPIL),
-      detail(4, -37, 2, 4, PUPIL),
-      detail(-5, -37, 1, 1, "#ffffff"),
-      detail(4, -37, 1, 1, "#ffffff"),
-      detail(-1, -33, 2, 2, skinSide),
+      ...eyeBlocks(look, -7, 4, 2),
+      ...eyeBlocks(look, 3, 4, 1),
+      detail(-Math.floor(nose / 2), look.nose === "pointed" ? -34 : -33, nose, look.nose === "small" ? 1 : 2, skinSide),
+      ...(look.nose === "pointed" ? [detail(0, -32, 2, 1, skinDeep)] : []),
       detail(-8, -32, 2, 1, "rgba(255,110,110,0.45)"),
       detail(6, -32, 2, 1, "rgba(255,110,110,0.45)"),
-      detail(-2, -30, 4, 1, "#a8504a"),
+      ...freckleBlocks(look, false),
+      ...mouthBlocks(look, -2, 4),
     );
   } else {
     upper.push([-11, -37, 2, 5, skinSide], [9, -37, 2, 5, skinSide]);
@@ -401,6 +497,18 @@ function topLayers(d: Dress, side: Side): Layers {
           ...(side === "front" ? [detail(-1, -25, 2, 11, "#d7dee7"), detail(-6, -24, 1, 1, "#6b7280"), detail(5, -24, 1, 1, "#6b7280")] : []),
         ],
       };
+    case "pilot-jacket": {
+      const gold = "#e7bd64";
+      if (side === "front") return { behind: [], over: [detail(-1, -25, 2, 12, gold), detail(-7, -24, 4, 1, gold), detail(3, -23, 4, 1, gold), detail(4, -22, 2, 2, gold), detail(-8, -14, 16, 1, "#172940")] };
+      if (side === "side") return { behind: [], over: [detail(0, -24, 4, 1, gold), detail(1, -22, 3, 2, gold)] };
+      return { behind: [], over: [detail(-6, -23, 12, 1, gold), detail(-3, -22, 6, 1, gold), detail(-1, -21, 2, 1, gold)] };
+    }
+    case "festival-jacket": {
+      const pink = "#f45ca9";
+      const aqua = "#53e8d6";
+      if (side === "side") return { behind: [], over: [detail(-4, -24, 8, 4, pink), detail(-4, -18, 8, 3, aqua)] };
+      return { behind: [], over: [detail(-8, -24, 9, 4, pink), detail(-5, -20, 11, 3, aqua), detail(2, -17, 6, 3, pink), ...(side === "front" ? [detail(0, -25, 1, 12, "#232039")] : [])] };
+    }
     case "hacker": {
       const neon = "#22d3ee";
       if (side === "front") return { behind: [], over: [detail(-9, -27, 18, 2, "#2a3142"), detail(-3, -25, 1, 4, neon), detail(2, -25, 1, 4, neon), detail(-4, -18, 8, 3, "#262c3a"), detail(-8, -14, 16, 1, neon)] };
